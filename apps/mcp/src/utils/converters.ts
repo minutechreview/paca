@@ -1,5 +1,8 @@
 import { BlockNoteEditor } from "@blocknote/core";
 import { JSDOM } from "jsdom";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+import type { Html, Root } from "mdast";
 
 // Initialize JSDOM to provide a browser-like environment for BlockNote
 const dom = new JSDOM("");
@@ -280,6 +283,62 @@ export function blocknoteToMarkdown(
 	return (e as any)._exportManager.blocksToMarkdownLossy(_blocksToConvert);
 }
 
+const remarkParser = unified().use(remarkParse);
+
+/** Collects raw `html` nodes from a mdast tree (including nested in other nodes). */
+function collectHtmlNodes(tree: Root): Html[] {
+	const nodes: Html[] = [];
+	const visit = (parent: { children?: unknown[] }) => {
+		if (!Array.isArray(parent.children)) return;
+		for (const child of parent.children) {
+			if (child && typeof child === "object" && (child as Html).type === "html") {
+				nodes.push(child as Html);
+			}
+			if (child && typeof child === "object" && "children" in child) {
+				visit(child as { children?: unknown[] });
+			}
+		}
+	};
+	visit(tree);
+	return nodes;
+}
+
+/**
+ * BlockNote's Markdown import drops raw HTML. Angle-bracket text that is not
+ * meant as HTML (e.g. `Promise<string>`) is parsed as `html` nodes and
+ * disappears. Escape the opening `<` so it becomes plain text; HTML comments
+ * are left alone so they keep being dropped.
+ */
+function escapeAngleBracketMarkdown(markdown: string): string {
+	let text = markdown;
+	for (;;) {
+		const tree = remarkParser.parse(text) as Root;
+		const htmlNodes = collectHtmlNodes(tree);
+		const toEscape = htmlNodes.filter(
+			(node) => !node.value.startsWith("<!--"),
+		);
+		if (toEscape.length === 0) break;
+
+		const offsets = [
+			...new Set(
+				toEscape
+					.map((node) => node.position?.start?.offset)
+					.filter((o): o is number => typeof o === "number"),
+			),
+		].sort((a, b) => b - a);
+
+		let changed = false;
+		for (const offset of offsets) {
+			if (text[offset] === "<") {
+				text = `${text.slice(0, offset)}&lt;${text.slice(offset + 1)}`;
+				changed = true;
+			}
+		}
+		if (!changed) break;
+	}
+	return text;
+}
+
 /**
  * Converts Markdown string to BlockNote JSON blocks.
  * @param markdown - Markdown string
@@ -288,8 +347,9 @@ export function blocknoteToMarkdown(
 export function markdownToBlocknote(markdown: string): any[] {
 	if (!markdown || markdown.trim() === "") return [];
 	const e = getEditor();
+	const normalized = escapeAngleBracketMarkdown(markdown);
 	return trimCheckListText(
-		(e as any)._exportManager.tryParseMarkdownToBlocks(markdown),
+		(e as any)._exportManager.tryParseMarkdownToBlocks(normalized),
 	);
 }
 

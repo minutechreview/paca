@@ -316,4 +316,28 @@ describe("markdownToBlocknote", () => {
 		const back = blocknoteToMarkdown(blocks);
 		expect(back.trim()).toContain("Simple paragraph");
 	});
+
+	const roundTrip = (md: string) =>
+		blocknoteToMarkdown(markdownToBlocknote(md)).trim();
+
+	it("preserves angle-bracket text that is not HTML (issue #844)", () => {
+		expect(roundTrip("Returns Promise<string> to the caller.")).toBe(
+			"Returns Promise<string> to the caller.",
+		);
+		expect(roundTrip("Close the <store> on <day> please.")).toBe(
+			"Close the <store> on <day> please.",
+		);
+		expect(roundTrip("a < b > c")).toBe("a < b > c");
+		expect(roundTrip("Array<Map<K, V>>")).toBe("Array<Map<K, V>>");
+		expect(roundTrip("Run `deploy <store>` now.")).toBe(
+			"Run `deploy <store>` now.",
+		);
+		expect(roundTrip("See `Promise<T>` in the docs.")).toContain("Promise<T>");
+	});
+
+	it("still drops HTML comments and keeps ordinary markdown unchanged", () => {
+		expect(roundTrip("before <!-- c --> after")).toBe("before after");
+		const md = "# Heading\n\nNormal **bold** text.";
+		expect(roundTrip(md)).toBe(md);
+	});
 });
